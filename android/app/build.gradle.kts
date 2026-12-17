@@ -15,7 +15,7 @@ plugins {
 
 android {
     namespace = "app.moksh.moksh_player"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
