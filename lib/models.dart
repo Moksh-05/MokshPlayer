@@ -28,7 +28,36 @@ class Track {
     this.addedAt = 0,
   });
 
-  String get albumKey => album.isEmpty ? 'Unknown album' : album;
+  /// Album from tags, else the folder the song sits in (a ZIP imported as an
+  /// album lands in its own folder), else "Unknown album".
+  String get albumKey {
+    if (album.isNotEmpty) return album;
+    return folderName ?? 'Unknown album';
+  }
+
+  String? get folderName {
+    if (remote) return null;
+    final parts = uri.split('/');
+    if (parts.length < 2) return null;
+    final parent = parts[parts.length - 2];
+    const generic = {'music', 'download', 'downloads', 'documents', '0', 'files', 'audio', 'songs', 'mp3', 'media'};
+    return generic.contains(parent.toLowerCase()) ? null : parent;
+  }
+
+  Track copyWith({String? title, String? artist, String? album}) => Track(
+        id: id,
+        title: title ?? this.title,
+        artist: artist ?? this.artist,
+        album: album ?? this.album,
+        uri: uri,
+        remote: remote,
+        previewOnly: previewOnly,
+        art: art,
+        durationMs: durationMs,
+        mtime: mtime,
+        size: size,
+        addedAt: addedAt,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,

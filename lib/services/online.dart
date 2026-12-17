@@ -29,6 +29,10 @@ class Online {
     }
   }
 
+  /// Free to stream: not paywalled or gated.
+  static bool _streamable(Map t) =>
+      t['is_streamable'] != false && t['is_stream_gated'] != true && ((t['access'] as Map?)?['stream'] ?? true) == true;
+
   static Track _audiusTrack(Map t) {
     final id = t['id'].toString();
     final artwork = t['artwork'] as Map?;
@@ -48,12 +52,12 @@ class Online {
     if (q.trim().isEmpty) return [];
     final r = await _get('$_audiusHost/v1/tracks/search?query=${Uri.encodeQueryComponent(q)}&app_name=$_app');
     final list = ((r['data'] as List?) ?? const []).cast<Map>();
-    return list.where((t) => t['is_streamable'] != false).take(limit).map(_audiusTrack).toList();
+    return list.where(_streamable).take(limit).map(_audiusTrack).toList();
   }
 
   static Future<List<Track>> audiusTrending() async {
     final r = await _get('$_audiusHost/v1/tracks/trending?app_name=$_app');
-    return ((r['data'] as List?) ?? const []).cast<Map>().take(20).map(_audiusTrack).toList();
+    return ((r['data'] as List?) ?? const []).cast<Map>().where(_streamable).take(20).map(_audiusTrack).toList();
   }
 
   static Track _deezerTrack(Map t, String artist) => Track(

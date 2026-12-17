@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -9,6 +10,15 @@ import 'package:permission_handler/permission_handler.dart';
 import '../models.dart';
 import 'online.dart';
 import 'scanner.dart';
+
+String newUuid() {
+  final r = Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+}
 
 enum LibraryAccess { unknown, granted, denied, permanentlyDenied }
 
@@ -19,8 +29,17 @@ class Store extends ChangeNotifier {
   static final Store i = Store._();
 
   late Directory _dir;
+  /// Songs only (clips filtered out, your edits applied).
   List<Track> library = [];
+  /// Short clips, voice notes, Instagram/WhatsApp audio, sound effects.
+  List<Track> clips = [];
+  List<Track> _raw = [];
   final Map<String, Track> _byId = {};
+  final Map<String, Map<String, String>> overrides = {}; // id -> {t, a, al}
+  final Set<String> forcedSongs = {};
+  final Set<String> forcedClips = {};
+  int minSongSeconds = 60;
+  String listenerId = '';
   final Map<String, Track> savedOnline = {}; // liked or playlisted online songs
   final Set<String> liked = {};
   final List<Playlist> playlists = [];
@@ -54,6 +73,10 @@ class Store extends ChangeNotifier {
       }
     } catch (_) {}
     await _loadData();
+    if (listenerId.isEmpty) {
+      listenerId = newUuid();
+      await saveNow();
+    }
     await _loadLibraryCache();
     notifyListeners();
   }
@@ -79,7 +102,18 @@ class Store extends ChangeNotifier {
       playCounts.clear();
       extraFolders.clear();
       recentSearches.clear();
+      overrides.clear();
+      forcedSongs.clear();
+      forcedClips.clear();
     }
+    ((j['overrides'] as Map?) ?? const {}).forEach((k, v) {
+      overrides[k as String] = Map<String, String>.from(v as Map);
+    });
+    forcedSongs.addAll(List<String>.from((j['forcedSongs'] as List?) ?? const []));
+    forcedClips.addAll(List<String>.from((j['forcedClips'] as List?) ?? const []));
+    minSongSeconds = ((j['minSong'] as num?) ?? minSongSeconds).toInt();
+    final lid = j['listener'] as String?;
+    if (lid != null && lid.length == 36) listenerId = lid;
     liked.addAll(List<String>.from((j['liked'] as List?) ?? const []));
     for (final p in ((j['playlists'] as List?) ?? const [])) {
       final pl = Playlist.fromJson(Map<String, dynamic>.from(p as Map));
@@ -120,15 +154,23 @@ class Store extends ChangeNotifier {
         'folders': extraFolders,
         'searches': recentSearches.take(15).toList(),
         'online': savedOnline.values.map((t) => t.toJson()).toList(),
+        'overrides': overrides,
+        'forcedSongs': forcedSongs.toList(),
+        'forcedClips': forcedClips.toList(),
+        'minSong': minSongSeconds,
+        'listener': listenerId,
       };
 
   /// Restores a backup file. Merges so nothing already here is lost.
   Future<void> importData(String jsonText) async {
+    final before = listenerId;
     final j = jsonDecode(jsonText);
     if (j is! Map || j['app'] != 'MokshPlayer') {
       throw const FormatException('This is not a Moksh Player backup file.');
     }
     _applyData(Map<String, dynamic>.from(j), merge: true);
+    if (listenerId.isEmpty) listenerId = before;
+    _rebuild();
     _changed();
     await rescan();
   }
@@ -165,11 +207,91 @@ class Store extends ChangeNotifier {
   }
 
   void _setLibrary(List<Track> tracks) {
-    tracks.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-    library = tracks;
+    _raw = tracks;
+    _rebuild();
+  }
+
+  /// Applies your edits and splits real songs from clips.
+  void _rebuild() {
+    final all = _raw.map((t) {
+      final o = overrides[t.id];
+      return o == null ? t : t.copyWith(title: o['t'], artist: o['a'], album: o['al']);
+    }).toList()
+      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    final songs = <Track>[], other = <Track>[];
+    for (final t in all) {
+      final clip = forcedSongs.contains(t.id)
+          ? false
+          : forcedClips.contains(t.id) || isClip(t, minSongSeconds: minSongSeconds);
+      (clip ? other : songs).add(t);
+    }
+    library = songs;
+    clips = other;
     _byId
       ..clear()
-      ..addEntries(tracks.map((t) => MapEntry(t.id, t)));
+      ..addEntries(all.map((t) => MapEntry(t.id, t)));
+  }
+
+  static final _clipPath = RegExp(
+      r'whatsapp|instagram|snapchat|telegram|tiktok|capcut|inshot|ringtone|notification|/alarms|recording|recorder|voice|call ?rec|sound ?effect|/sfx|/sounds?/|meme|status',
+      caseSensitive: false);
+
+  /// True for audio that is not a real song: short clips, app folders
+  /// (WhatsApp, Instagram, recorders) and sound effects.
+  static bool isClip(Track t, {int minSongSeconds = 60}) {
+    if (t.remote) return false;
+    if (_clipPath.hasMatch(t.uri)) return true;
+    if (t.durationMs > 0) return t.durationMs < minSongSeconds * 1000;
+    // Unknown length: small files are almost always clips (~1 min at 128 kbps).
+    return t.size > 0 && t.size < 1000 * 1024;
+  }
+
+  void setMinSongSeconds(int v) {
+    minSongSeconds = v;
+    _rebuild();
+    _changed();
+  }
+
+  void markAsSong(Track t, bool song) {
+    if (song) {
+      forcedClips.remove(t.id);
+      forcedSongs.add(t.id);
+    } else {
+      forcedSongs.remove(t.id);
+      forcedClips.add(t.id);
+    }
+    _rebuild();
+    _changed();
+  }
+
+  void markManyAsClips(Iterable<Track> ts) {
+    for (final t in ts) {
+      forcedSongs.remove(t.id);
+      forcedClips.add(t.id);
+    }
+    _rebuild();
+    _changed();
+  }
+
+  /// Saves your edits in the app. The music file itself is not changed.
+  void editTrack(Track t, {String? title, String? artist, String? album}) {
+    final o = Map<String, String>.from(overrides[t.id] ?? const {});
+    if (title != null) o['t'] = title.trim();
+    if (artist != null) o['a'] = artist.trim();
+    if (album != null) o['al'] = album.trim();
+    overrides[t.id] = o;
+    _rebuild();
+    _changed();
+  }
+
+  void setAlbum(Iterable<Track> ts, String album) {
+    for (final t in ts) {
+      final o = Map<String, String>.from(overrides[t.id] ?? const {});
+      o['al'] = album.trim();
+      overrides[t.id] = o;
+    }
+    _rebuild();
+    _changed();
   }
 
   // ---------- permissions + scanning ----------

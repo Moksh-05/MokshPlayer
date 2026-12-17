@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../services/player.dart';
 import '../services/store.dart';
+import 'select_tools.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -61,6 +62,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
         CollectionKind.artist => ClipOval(child: Artwork(tracks.firstOrNull?.art, size: 180, radius: 0, icon: Icons.person)),
         _ => Artwork(tracks.firstOrNull?.art, size: 180),
       };
+
+  void _addSongs() => Navigator.push(context, MaterialPageRoute(builder: (_) => AddSongsScreen(widget.playlist!)));
 
   Future<void> _playlistMenu() async {
     final p = widget.playlist!;
@@ -171,7 +174,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         IconButton(
                           icon: const Icon(Icons.shuffle, color: AppColors.muted),
                           tooltip: 'Shuffle play',
-                          onPressed: tracks.isEmpty ? null : () => Player.i.play(tracks, shuffle: true),
+                          onPressed: tracks.isEmpty ? null : () => Player.i.play(tracks, shuffleAll: true),
                         ),
                         const SizedBox(width: 4),
                         SizedBox(
@@ -188,6 +191,16 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         ),
                       ]),
                     ),
+                    if (isPlaylist)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                        child: Row(children: [
+                          PillButton('Add songs', filled: false, icon: Icons.add, onPressed: _addSongs),
+                          const SizedBox(width: 8),
+                          if (all.length > 1)
+                            PillButton('Edit order', filled: false, icon: Icons.swap_vert, onPressed: () => setState(() => editing = true)),
+                        ]),
+                      ),
                     const SizedBox(height: 8),
                   ]),
                 ),
@@ -199,7 +212,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
                     title: widget.kind == CollectionKind.liked ? 'Songs you like will appear here' : "Let's find some songs",
                     body: widget.kind == CollectionKind.liked
                         ? 'Tap the heart on any song to save it here.'
-                        : 'Long-press any song, or tap ⋮, then "Add to playlist".',
+                        : 'Add songs from your library to this playlist.',
+                    action: isPlaylist ? PillButton('Add songs', icon: Icons.add, onPressed: _addSongs) : null,
                   ),
                 )
               else if (editing && isPlaylist)

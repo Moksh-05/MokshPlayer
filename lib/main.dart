@@ -5,6 +5,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'services/player.dart';
+import 'services/stats.dart';
 import 'services/store.dart';
 import 'services/updater.dart';
 import 'ui/home.dart';
@@ -26,6 +27,7 @@ Future<void> main() async {
     androidStopForegroundOnPause: true,
     androidNotificationIcon: 'drawable/ic_stat_music',
   );
+  await Stats.i.init();
   await Store.i.init();
   await Player.i.init();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -105,6 +107,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       Store.i.saveNow();
       Player.i.persist();
+      Player.i.checkpoint(); // keeps Wrapped minutes even if the app is closed
     }
   }
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
@@ -73,6 +74,7 @@ class LikedArt extends StatelessWidget {
 }
 
 /// A song row. Highlights the song that is playing now.
+/// Swipe right to add it to the queue, like Spotify.
 class TrackTile extends StatelessWidget {
   final Track track;
   final VoidCallback onTap;
@@ -80,19 +82,26 @@ class TrackTile extends StatelessWidget {
   final bool showArt;
   final Playlist? playlist;
   final int? playlistIndex;
-  const TrackTile(this.track, {super.key, required this.onTap, this.trailing, this.showArt = true, this.playlist, this.playlistIndex});
+  final bool? selected; // non-null = selection mode
+  final VoidCallback? onLongPress;
+  const TrackTile(this.track,
+      {super.key, required this.onTap, this.trailing, this.showArt = true, this.playlist, this.playlistIndex, this.selected, this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
+    final tile = ListenableBuilder(
       listenable: Listenable.merge([Player.i, Store.i]),
       builder: (context, _) {
         final playing = Player.i.current?.id == track.id;
         final liked = Store.i.isLiked(track.id);
         return ListTile(
           onTap: onTap,
-          onLongPress: () => showTrackMenu(context, track, playlist: playlist, playlistIndex: playlistIndex),
-          leading: showArt ? Artwork(track.art) : null,
+          onLongPress: onLongPress ?? () => showTrackMenu(context, track, playlist: playlist, playlistIndex: playlistIndex),
+          selected: selected ?? false,
+          selectedTileColor: Colors.white10,
+          leading: selected != null
+              ? Icon(selected! ? Icons.check_circle : Icons.radio_button_unchecked, color: selected! ? AppColors.green : AppColors.muted)
+              : (showArt ? Artwork(track.art) : null),
           title: Text(track.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -112,14 +121,38 @@ class TrackTile extends StatelessWidget {
               ),
             ),
           ]),
-          trailing: trailing ??
-              IconButton(
-                icon: const Icon(Icons.more_vert, color: AppColors.muted),
-                tooltip: 'More',
-                onPressed: () => showTrackMenu(context, track, playlist: playlist, playlistIndex: playlistIndex),
-              ),
+          trailing: selected != null
+              ? null
+              : trailing ??
+                  IconButton(
+                    icon: const Icon(Icons.more_vert, color: AppColors.muted),
+                    tooltip: 'More options',
+                    onPressed: () => showTrackMenu(context, track, playlist: playlist, playlistIndex: playlistIndex),
+                  ),
         );
       },
+    );
+    if (selected != null) return tile;
+    return Dismissible(
+      key: ValueKey('swipe-${track.id}-${playlistIndex ?? ''}'),
+      direction: DismissDirection.startToEnd,
+      dismissThresholds: const {DismissDirection.startToEnd: 0.25},
+      confirmDismiss: (_) async {
+        HapticFeedback.mediumImpact();
+        Player.i.addToQueue(track);
+        return false; // the row stays, the song goes to the queue
+      },
+      background: Container(
+        color: AppColors.green,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.only(left: 24),
+        child: const Row(children: [
+          Icon(Icons.queue_music, color: Colors.black),
+          SizedBox(width: 8),
+          Text('Add to queue', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w700)),
+        ]),
+      ),
+      child: tile,
     );
   }
 }
@@ -132,86 +165,115 @@ Future<void> showTrackMenu(BuildContext context, Track t, {Playlist? playlist, i
     isScrollControlled: true,
     builder: (ctx) {
       final liked = Store.i.isLiked(t.id);
+      final isClip = Store.i.clips.any((c) => c.id == t.id);
       void close() => Navigator.pop(ctx);
+      Widget item(IconData icon, String label, VoidCallback onTap, {Color? color}) =>
+          ListTile(leading: Icon(icon, color: color), title: Text(label), onTap: () {
+            close();
+            onTap();
+          });
       return SafeArea(
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ListTile(
-              leading: Artwork(t.art, size: 52),
-              title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            const Divider(height: 1, color: Colors.white12),
-            ListTile(
-              leading: Icon(liked ? Icons.favorite : Icons.favorite_border, color: liked ? AppColors.green : null),
-              title: Text(liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'),
-              onTap: () {
-                close();
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(
+                leading: Artwork(t.art, size: 52),
+                title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+              const Divider(height: 1, color: Colors.white12),
+              item(liked ? Icons.favorite : Icons.favorite_border, liked ? 'Remove from Liked Songs' : 'Add to Liked Songs', () {
                 Store.i.toggleLike(t);
                 toast(liked ? 'Removed from Liked Songs' : 'Added to Liked Songs');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add),
-              title: const Text('Add to playlist'),
-              onTap: () {
-                close();
-                showAddToPlaylist(nav.context, t);
-              },
-            ),
-            if (playlist != null && playlistIndex != null)
-              ListTile(
-                leading: const Icon(Icons.remove_circle_outline),
-                title: const Text('Remove from this playlist'),
-                onTap: () {
-                  close();
+              }, color: liked ? AppColors.green : null),
+              item(Icons.playlist_add, 'Add to playlist', () => showAddToPlaylist(nav.context, [t])),
+              if (playlist != null && playlistIndex != null && playlistIndex >= 0)
+                item(Icons.remove_circle_outline, 'Remove from this playlist', () {
                   Store.i.removeFromPlaylist(playlist, playlistIndex);
                   toast('Removed from ${playlist.name}');
-                },
-              ),
-            ListTile(
-              leading: const Icon(Icons.queue_play_next),
-              title: const Text('Play next'),
-              onTap: () {
-                close();
-                Player.i.playNext(t);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.queue_music),
-              title: const Text('Add to queue'),
-              onTap: () {
-                close();
-                Player.i.addToQueue(t);
-              },
-            ),
-            if (!t.remote) ...[
-              ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: const Text('Go to artist'),
-                onTap: () {
-                  close();
-                  nav.push(MaterialPageRoute(builder: (_) => CollectionScreen.artist(t.artist)));
-                },
-              ),
-              if (t.album.isNotEmpty)
-                ListTile(
-                  leading: const Icon(Icons.album_outlined),
-                  title: const Text('Go to album'),
-                  onTap: () {
-                    close();
-                    nav.push(MaterialPageRoute(builder: (_) => CollectionScreen.album(t.album)));
-                  },
-                ),
-            ],
-          ]),
+                }),
+              item(Icons.queue_play_next, 'Play next', () => Player.i.playNext(t)),
+              item(Icons.queue_music, 'Add to queue', () => Player.i.addToQueue(t)),
+              item(Icons.radio, 'Start radio', () => Player.i.startRadio(t)),
+              if (!t.remote) ...[
+                item(Icons.person_outline, 'Go to artist', () => nav.push(MaterialPageRoute(builder: (_) => CollectionScreen.artist(t.artist)))),
+                item(Icons.album_outlined, 'Go to album', () => nav.push(MaterialPageRoute(builder: (_) => CollectionScreen.album(t.albumKey)))),
+                item(Icons.edit_outlined, 'Edit song info', () => showEditTrack(nav.context, [t])),
+                if (isClip)
+                  item(Icons.music_note, 'This is a song (show in library)', () {
+                    Store.i.markAsSong(t, true);
+                    toast('Moved to your songs');
+                  })
+                else
+                  item(Icons.visibility_off_outlined, 'Not a song (move to Other audio)', () {
+                    Store.i.markAsSong(t, false);
+                    toast('Moved to Other audio');
+                  }),
+              ],
+            ]),
+          ),
         ),
       );
     },
   );
 }
 
-Future<void> showAddToPlaylist(BuildContext context, Track t) {
+/// Edit title, artist or album. With several songs, only the album is set.
+Future<void> showEditTrack(BuildContext context, List<Track> tracks) async {
+  if (tracks.isEmpty) return;
+  final one = tracks.length == 1 ? tracks.first : null;
+  final title = TextEditingController(text: one?.title ?? '');
+  final artist = TextEditingController(text: one?.artist ?? '');
+  final albums = Store.i.byAlbum.keys.where((a) => a != 'Unknown album').toList();
+  final album = TextEditingController(text: one?.album ?? '');
+  final ok = await showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      title: Text(one == null ? 'Set album for ${tracks.length} songs' : 'Edit song info'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (one != null) ...[
+            TextField(controller: title, style: const TextStyle(color: Colors.black), decoration: const InputDecoration(labelText: 'Title')),
+            const SizedBox(height: 10),
+            TextField(controller: artist, style: const TextStyle(color: Colors.black), decoration: const InputDecoration(labelText: 'Artist')),
+            const SizedBox(height: 10),
+          ],
+          TextField(controller: album, style: const TextStyle(color: Colors.black), decoration: const InputDecoration(labelText: 'Album')),
+          if (albums.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final a in albums.take(12))
+                ActionChip(label: Text(a, overflow: TextOverflow.ellipsis), onPressed: () => album.text = a),
+            ]),
+          ],
+          const SizedBox(height: 8),
+          const Text('Saved in the app. Your music files are not changed.', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  if (one != null) {
+    Store.i.editTrack(one,
+        title: title.text.trim().isEmpty ? null : title.text,
+        artist: artist.text.trim().isEmpty ? null : artist.text,
+        album: album.text);
+    toast('Saved');
+  } else {
+    Store.i.setAlbum(tracks, album.text);
+    toast(album.text.trim().isEmpty ? 'Album cleared' : 'Moved ${tracks.length} songs to ${album.text.trim()}');
+  }
+}
+
+Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) {
+  final t = tracks.first;
   return showModalBottomSheet(
     context: context,
     useRootNavigator: true,
@@ -238,7 +300,9 @@ Future<void> showAddToPlaylist(BuildContext context, Track t) {
                 final name = await promptText(ctx, title: 'Name your playlist', initial: 'My playlist #${Store.i.playlists.length + 1}');
                 if (name == null) return;
                 final p = Store.i.createPlaylist(name);
-                Store.i.addToPlaylist(p, t);
+                for (final x in tracks) {
+                  Store.i.addToPlaylist(p, x);
+                }
                 if (ctx.mounted) Navigator.pop(ctx);
                 toast('Added to ${p.name}');
               },
@@ -248,11 +312,14 @@ Future<void> showAddToPlaylist(BuildContext context, Track t) {
                 leading: PlaylistArt(p),
                 title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text('${p.trackIds.length} songs'),
-                trailing: p.trackIds.contains(t.id) ? const Icon(Icons.check_circle, color: AppColors.green) : null,
+                trailing: tracks.length == 1 && p.trackIds.contains(t.id) ? const Icon(Icons.check_circle, color: AppColors.green) : null,
                 onTap: () {
-                  final added = Store.i.addToPlaylist(p, t);
+                  var added = 0;
+                  for (final x in tracks) {
+                    if (Store.i.addToPlaylist(p, x)) added++;
+                  }
                   Navigator.pop(ctx);
-                  toast(added ? 'Added to ${p.name}' : 'Already in ${p.name}');
+                  toast(added == 0 ? 'Already in ${p.name}' : 'Added ${added == 1 ? '' : '$added songs '}to ${p.name}');
                 },
               ),
           ]),

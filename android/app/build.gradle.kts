@@ -53,6 +53,8 @@ android {
     buildTypes {
         release {
             // A fixed release key is required so new versions install over old ones.
+            // Resource shrinking removed the media notification icons, so keep all resources.
+            isShrinkResources = false
             signingConfig = if (keystorePropertiesFile.exists())
                 signingConfigs.getByName("release")
             else

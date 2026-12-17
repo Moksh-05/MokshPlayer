@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../services/player.dart';
 import '../services/store.dart';
+import 'lyrics_ui.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -223,6 +224,12 @@ class NowPlayingScreen extends StatelessWidget {
                     Row(children: [
                       _SleepButton(),
                       const Spacer(),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: Colors.white),
+                        icon: const Icon(Icons.lyrics_outlined),
+                        label: const Text('Lyrics'),
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LyricsScreen())),
+                      ),
                       IconButton(
                         icon: const Icon(Icons.queue_music),
                         tooltip: 'Queue',
@@ -251,7 +258,7 @@ class _Controls extends StatelessWidget {
       IconButton(
         iconSize: 26,
         tooltip: 'Shuffle',
-        icon: Icon(Icons.shuffle, color: a.shuffleModeEnabled ? AppColors.green : Colors.white),
+        icon: Icon(Icons.shuffle, color: p.shuffle ? AppColors.green : Colors.white),
         onPressed: p.toggleShuffle,
       ),
       IconButton(iconSize: 40, tooltip: 'Previous', icon: const Icon(Icons.skip_previous), onPressed: p.previous),
@@ -347,7 +354,7 @@ class _SleepButtonState extends State<_SleepButton> {
     return TextButton.icon(
       style: TextButton.styleFrom(foregroundColor: on ? AppColors.green : Colors.white),
       icon: const Icon(Icons.bedtime_outlined),
-      label: Text(label ?? 'Sleep timer'),
+      label: Text(label ?? 'Sleep'),
       onPressed: () => showModalBottomSheet(
         context: context,
         useRootNavigator: true,
@@ -397,36 +404,64 @@ class QueueScreen extends StatelessWidget {
         final p = Player.i;
         final t = p.current;
         final next = p.upNext;
+        final base = p.currentIndex + 1;
         return Scaffold(
           appBar: AppBar(title: const Text('Queue')),
-          body: ListView(children: [
+          body: CustomScrollView(slivers: [
             if (t != null) ...[
-              const SectionTitle('Now playing'),
-              TrackTile(t, onTap: () {}, trailing: const SizedBox.shrink()),
-            ],
-            SectionTitle('Next up', action: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Text('Autoplay', style: TextStyle(color: AppColors.muted)),
-              Switch(value: p.autoplay, onChanged: p.setAutoplay),
-            ])),
-            if (next.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Nothing queued. With Autoplay on, similar songs keep playing.', style: TextStyle(color: AppColors.muted)),
-              ),
-            for (final (qi, tr) in next)
-              Dismissible(
-                key: ValueKey('q$qi${tr.id}'),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  color: Colors.redAccent,
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  child: const Icon(Icons.delete_outline),
+              const SliverToBoxAdapter(child: SectionTitle('Now playing')),
+              SliverToBoxAdapter(
+                child: ListTile(
+                  leading: Artwork(t.art),
+                  title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.green)),
+                  subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
-                onDismissed: (_) => p.removeAt(qi),
-                child: TrackTile(tr, onTap: () => p.jumpTo(qi)),
               ),
-            const SizedBox(height: 24),
+            ],
+            SliverToBoxAdapter(
+              child: SectionTitle('Next up', action: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Text('Autoplay', style: TextStyle(color: AppColors.muted)),
+                Switch(value: p.autoplay, onChanged: p.setAutoplay),
+              ])),
+            ),
+            if (next.isEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('Nothing queued. With Autoplay on, similar songs keep playing.', style: TextStyle(color: AppColors.muted)),
+                ),
+              )
+            else
+              SliverReorderableList(
+                itemCount: next.length,
+                onReorderItem: (a, b) => p.moveInQueue(base + a, base + b),
+                itemBuilder: (context, k) {
+                  final (qi, tr) = next[k];
+                  return Material(
+                    key: ValueKey('q$qi-${tr.id}'),
+                    color: AppColors.bg,
+                    child: Dismissible(
+                      key: ValueKey('d$qi-${tr.id}'),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: Colors.redAccent,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 20),
+                        child: const Icon(Icons.delete_outline),
+                      ),
+                      onDismissed: (_) => p.removeAt(qi),
+                      child: ListTile(
+                        onTap: () => p.jumpTo(qi),
+                        leading: Artwork(tr.art),
+                        title: Text(tr.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(tr.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: ReorderableDragStartListener(index: k, child: const Icon(Icons.drag_handle, color: AppColors.muted)),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
           ]),
         );
       },

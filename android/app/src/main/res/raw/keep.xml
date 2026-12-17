@@ -1,3 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Keep every drawable: audio_service loads its notification button icons
+     by name, so resource shrinking would otherwise delete them and the
+     lock screen / notification controls would not appear. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_stat_music,@mipmap/ic_launcher,@xml/filepaths" />
+    tools:keep="@drawable/*,@mipmap/*,@xml/filepaths" />

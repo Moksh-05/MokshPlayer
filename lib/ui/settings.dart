@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:isolate';
+
+import 'package:archive/archive_io.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ota_update/ota_update.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models.dart';
@@ -15,6 +19,7 @@ import '../services/updater.dart';
 import 'collection.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import 'wrapped.dart';
 
 Future<void> openAppSettingsSafe() async {
   try {
@@ -64,6 +69,96 @@ Future<void> importSongs(BuildContext context) async {
   }
   await Store.i.rescan();
   toast(skipped == 0 ? 'Imported $added songs' : 'Imported $added, skipped $skipped (already there or not audio)');
+}
+
+/// Unzips a ZIP of songs into its own folder and makes it one album
+/// named after the ZIP file.
+Future<void> importZip(BuildContext context) async {
+  final dir = Store.i.importDir;
+  if (dir == null) {
+    toast('Import is not available on this phone.');
+    return;
+  }
+  List<PlatformFile> files;
+  try {
+    files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['zip'], dialogTitle: 'Pick a ZIP of songs');
+  } catch (_) {
+    toast('Could not open the file picker.');
+    return;
+  }
+  if (files.isEmpty || !context.mounted) return;
+  final f = files.first;
+  var album = f.name.replaceFirst(RegExp(r'\.zip$', caseSensitive: false), '').replaceAll('_', ' ').trim();
+  album = album.replaceAll(RegExp(r'[\\/:*?"<>|]'), ' ').trim();
+  if (album.isEmpty) album = 'Imported album';
+  var outDir = Directory('$dir/$album');
+  var n = 2;
+  while (outDir.existsSync()) {
+    outDir = Directory('$dir/$album ($n)');
+    n++;
+  }
+  final nav = Navigator.of(context, rootNavigator: true);
+  showDialog(
+    context: context,
+    useRootNavigator: true,
+    barrierDismissible: false,
+    builder: (_) => const AlertDialog(
+      backgroundColor: AppColors.surface,
+      content: Row(children: [
+        CircularProgressIndicator(),
+        SizedBox(width: 20),
+        Expanded(child: Text('Unzipping album...')),
+      ]),
+    ),
+  );
+  File? tmp;
+  try {
+    tmp = File('${(await getTemporaryDirectory()).path}/import_${DateTime.now().millisecondsSinceEpoch}.zip');
+    final sink = tmp.openWrite();
+    await sink.addStream(f.readAsByteStream());
+    await sink.close();
+    final zipPath = tmp.path, outPath = outDir.path;
+    await outDir.create(recursive: true);
+    final count = await Isolate.run(() async {
+      await extractFileToDisk(zipPath, outPath);
+      var songs = 0;
+      for (final e in Directory(outPath).listSync(recursive: true)) {
+        if (e is! File) continue;
+        final name = e.path.split('/').last;
+        if (name.startsWith('.') || e.path.contains('__MACOSX')) {
+          e.deleteSync();
+        } else if (isAudioPath(e.path)) {
+          songs++;
+        }
+      }
+      return songs;
+    });
+    if (count == 0) {
+      await outDir.delete(recursive: true);
+      nav.pop();
+      toast('No songs found in that ZIP.');
+      return;
+    }
+    await Store.i.rescan();
+    final added = Store.i.library.followedBy(Store.i.clips).where((t) => t.uri.startsWith('${outDir.path}/')).toList();
+    final name = outDir.path.split('/').last;
+    Store.i.setAlbum(added, name);
+    for (final t in added) {
+      if (Store.i.clips.any((c) => c.id == t.id)) Store.i.markAsSong(t, true);
+    }
+    nav.pop();
+    toast('Imported "$name" with $count songs');
+  } catch (e) {
+    nav.pop();
+    toast('Could not unzip that file. Is it a normal ZIP?');
+    try {
+      if (outDir.existsSync()) await outDir.delete(recursive: true);
+    } catch (_) {}
+  } finally {
+    try {
+      await tmp?.delete();
+    } catch (_) {}
+  }
 }
 
 /// Converts an Android folder picker URI into a real path we can scan.
@@ -181,6 +276,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 trailing: IconButton(icon: const Icon(Icons.close), tooltip: 'Stop scanning this folder', onPressed: () => s.removeFolder(f)),
               ),
             ListTile(
+              leading: const Icon(Icons.folder_zip_outlined),
+              title: const Text('Import a ZIP as an album'),
+              onTap: () => importZip(context),
+            ),
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('Shortest song'),
+              subtitle: Text('Audio shorter than ${s.minSongSeconds} seconds goes to Other audio (${s.clips.length} now)'),
+              trailing: DropdownButton<int>(
+                value: s.minSongSeconds,
+                underline: const SizedBox.shrink(),
+                items: const [30, 45, 60, 90, 120].map((v) => DropdownMenuItem(value: v, child: Text('$v s'))).toList(),
+                onChanged: (v) {
+                  if (v != null) s.setMinSongSeconds(v);
+                },
+              ),
+            ),
+            ListTile(
               leading: const Icon(Icons.playlist_play),
               title: const Text('Import a playlist'),
               subtitle: const Text('Paste a Spotify song list or load an Exportify CSV'),
@@ -193,6 +306,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: const Text('Keep playing similar songs when your queue ends'),
               value: Player.i.autoplay,
               onChanged: Player.i.setAutoplay,
+            ),
+            const SectionTitle('Listening stats'),
+            ListTile(
+              leading: const Icon(Icons.insights),
+              title: const Text('Your Wrapped'),
+              subtitle: const Text('Minutes listened, top songs and artists'),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WrappedScreen())),
             ),
             const SectionTitle('Backup'),
             ListTile(
@@ -216,7 +336,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
               child: Text(
                 'Your songs play fully offline. When online, suggestions come from Deezer (30 second previews) and '
-                'Audius (full songs that artists share for free, no ads). Nothing is uploaded from your phone.',
+                'Audius (full songs that artists share for free, no ads). Lyrics come from LRCLIB. Your listening stats stay on this phone. '
+                'Nothing from your phone is uploaded.',
                 style: TextStyle(color: AppColors.muted, fontSize: 12),
               ),
             ),
