@@ -84,6 +84,9 @@ class Online {
 
   /// Suggestions built from the artists in the user's library.
   /// Returns (related artists' songs, artist names used as seeds).
+  /// Which of your artists led to each suggestion (track id -> artist).
+  static final Map<String, String> seedOf = {};
+
   static Future<List<Track>> suggestFor(List<String> seedArtists, Set<String> knownArtists) async {
     final seeds = [...seedArtists]..shuffle();
     final out = <Track>[];
@@ -103,12 +106,19 @@ class Online {
             final full = await searchAudius(a['name'] as String, limit: 3).catchError((_) => <Track>[]);
             final match = full.where((t) => normalize(t.artist) == normalize(a['name'] as String)).toList();
             if (match.isNotEmpty) {
-              out.addAll(match.take(2));
+              for (final m in match.take(2)) {
+                seedOf[m.id] = name;
+                out.add(m);
+              }
               continue;
             }
             final top = await _get('https://api.deezer.com/artist/${a['id']}/top?limit=2');
             for (final t in ((top['data'] as List?) ?? const []).cast<Map>()) {
-              if ((t['preview'] as String?)?.isNotEmpty ?? false) out.add(_deezerTrack(t, a['name'] as String));
+              if ((t['preview'] as String?)?.isNotEmpty ?? false) {
+                final tr = _deezerTrack(t, a['name'] as String);
+                seedOf[tr.id] = name;
+                out.add(tr);
+              }
             }
           }
         } catch (_) {}

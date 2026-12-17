@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models.dart';
+
+import '../services/online.dart';
 import '../services/player.dart';
 import '../services/store.dart';
 import 'collection.dart';
@@ -201,8 +204,23 @@ class _MadeForYouState extends State<_MadeForYou> {
             style: TextStyle(color: AppColors.muted, fontSize: 12)),
       ),
       if (sug.isNotEmpty) Shelf(tracks: sug, onTap: (i) => Player.i.play(sug, index: i)),
+      // "More like <artist>" rows, one per artist from your library.
+      for (final e in _bySeed(sug).entries.take(3)) ...[
+        SectionTitle('More like ${e.key}'),
+        Shelf(tracks: e.value, onTap: (i) => Player.i.play(e.value, index: i)),
+      ],
     ]);
   }
+}
+
+Map<String, List<Track>> _bySeed(List<Track> sug) {
+  final m = <String, List<Track>>{};
+  for (final t in sug) {
+    final seed = Online.seedOf[t.id];
+    if (seed != null) m.putIfAbsent(seed, () => []).add(t);
+  }
+  m.removeWhere((_, v) => v.length < 3);
+  return m;
 }
 
 class _QuickTile extends StatelessWidget {
