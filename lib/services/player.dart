@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models.dart';
@@ -93,7 +93,7 @@ class Player extends ChangeNotifier {
     await _restore();
   }
 
-  MediaItem _media(Track t) => MediaItem(
+  MediaItem mediaFor(Track t) => MediaItem(
         id: t.id,
         title: t.title,
         artist: t.artist,
@@ -102,7 +102,7 @@ class Player extends ChangeNotifier {
         artUri: t.art == null ? null : (t.art!.startsWith('http') ? Uri.parse(t.art!) : Uri.file(t.art!)),
       );
 
-  AudioSource _source(Track t) => AudioSource.uri(t.remote ? Uri.parse(t.uri) : Uri.file(t.uri), tag: _media(t));
+  AudioSource _source(Track t) => AudioSource.uri(t.remote ? Uri.parse(t.uri) : Uri.file(t.uri), tag: mediaFor(t));
 
   /// Plays [tracks] starting at [index]. Quick repeated taps are safe.
   /// [shuffleAll] starts a random song with shuffle on.

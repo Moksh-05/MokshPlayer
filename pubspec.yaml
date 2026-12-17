@@ -9,6 +9,7 @@ environment:
 dependencies:
   archive: ^4.7.1
   audio_metadata_reader: ^1.8.1
+  audio_service: ^0.18.19
   audio_session: ^0.2.4
   cached_network_image: ^4.1.2
   file_picker: ^13.6.3
@@ -16,7 +17,6 @@ dependencies:
     sdk: flutter
   http: ^1.7.0
   just_audio: ^0.10.6
-  just_audio_background: ^0.0.1-beta.17
   material_ui: ^1.1.0
   ota_update: ^7.1.0
   package_info_plus: ^10.2.2

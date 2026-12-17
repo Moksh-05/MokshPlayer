@@ -90,31 +90,8 @@ class HomeScreen extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Material(
-                    borderRadius: BorderRadius.circular(10),
-                    clipBehavior: Clip.antiAlias,
-                    child: Ink(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(colors: [Color(0xFFAF2896), Color(0xFF509BF5)]),
-                      ),
-                      child: InkWell(
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WrappedScreen())),
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Row(children: [
-                            Icon(Icons.insights, size: 32),
-                            SizedBox(width: 12),
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text('Your Wrapped', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                                Text('Minutes listened, top songs and artists', style: TextStyle(color: Colors.white70)),
-                              ]),
-                            ),
-                            Icon(Icons.chevron_right),
-                          ]),
-                        ),
-                      ),
-                    ),
+                  child: StatsBanner(
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WrappedScreen())),
                   ),
                 ),
                 if (recent.isNotEmpty) ...[

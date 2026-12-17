@@ -309,8 +309,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SectionTitle('Listening stats'),
             ListTile(
-              leading: const Icon(Icons.insights),
-              title: const Text('Your Wrapped'),
+              leading: const Icon(Icons.bar_chart_rounded),
+              title: const Text('Stats'),
               subtitle: const Text('Minutes listened, top songs and artists'),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WrappedScreen())),
             ),

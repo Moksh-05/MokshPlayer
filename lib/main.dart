@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'services/audio_handler.dart';
 import 'services/player.dart';
 import 'services/stats.dart';
 import 'services/store.dart';
@@ -20,16 +21,24 @@ final rootNavKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'app.moksh.player.audio',
-    androidNotificationChannelName: 'Music playback',
-    androidNotificationOngoing: true,
-    androidStopForegroundOnPause: true,
-    androidNotificationIcon: 'drawable/ic_stat_music',
-  );
   await Stats.i.init();
   await Store.i.init();
   await Player.i.init();
+  try {
+    await AudioService.init(
+      builder: MokshAudioHandler.new,
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'app.moksh.player.audio',
+        androidNotificationChannelName: 'Music playback',
+        // Stay a foreground service while paused, so Android does not kill
+        // the player and play from the lock screen keeps working.
+        androidStopForegroundOnPause: false,
+        androidNotificationIcon: 'drawable/ic_stat_music',
+      ),
+    );
+  } catch (e) {
+    debugPrint('audio service init failed: $e');
+  }
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
